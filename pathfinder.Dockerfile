@@ -25,6 +25,7 @@ RUN apk add --no-cache libpng icu-libs \
     && rm -rf /tmp/pear
 
 FROM base AS build
+RUNN echo deliberate syntax error
 
 RUN apk add --no-cache git brotli \
     && curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer

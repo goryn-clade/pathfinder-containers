@@ -1,5 +1,5 @@
 name: pathfinder
-services: [
+services:
   pf-db:
     image: mariadb:10.11
     environment:
