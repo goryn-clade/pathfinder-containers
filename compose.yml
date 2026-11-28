@@ -68,7 +68,7 @@ services:
     restart: always
 
   traefik:
-    image: traefik:v3.7.17
+    image: traefik:v3.7.20
     container_name: traefik
     command:
       - "--log.level=INFO"
