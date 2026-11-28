@@ -26,8 +26,11 @@ RUN apk add --no-cache libpng icu-libs \
 
 FROM base AS build
 
-RUN apk add --no-cache git brotli \
-    && curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+RUN apk add --no-cache git brotli
+
+# Composer from the official image, as pf-websocket.Dockerfile uses. Only the
+# binary is copied, so it runs on this image's PHP.
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 
 COPY pathfinder /app
 WORKDIR /app
