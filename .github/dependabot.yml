@@ -8,6 +8,30 @@ updates:
     groups:
       docker-base-images:
         patterns: ["*"]
+    # PHP gets patch releases only. A new minor or major needs a check of the app
+    # first; without this, Dependabot offers it in place of the next patch.
+    ignore:
+      - dependency-name: "php"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # Images in compose.yml and compose.dev.yml. The "docker" ecosystem above
+  # reads only the Dockerfiles. A major update gets its own PR, outside the group.
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      compose-images:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    # MariaDB 10.11 and Valkey 8 are long-term lines we stay on on purpose. A new
+    # major changes how users' existing data is read, so it is done by hand.
+    ignore:
+      - dependency-name: "mariadb"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "valkey/valkey"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
