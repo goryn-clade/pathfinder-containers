@@ -1,14 +1,15 @@
-# PHP release the image runs. Pin the patch version so a rebuild cannot change it
-# silently. 8.5.12 includes the CVE-2026-109618 and CVE-2026-109619 fixes.
-ARG PHP_VERSION=8.5.12
-
 # Official PHP image plus the extensions Pathfinder needs. The build and runtime
 # stages both start from it, so composer runs on the same PHP that serves requests.
 # igbinary: F3 serializes its cache with it when it is loaded. The Alpine images had
 # it (pulled in by php83-pecl-redis), so existing Redis caches need it to be read.
-FROM php:${PHP_VERSION}-fpm-alpine AS base
+# The FROM line pins the PHP patch version, so a rebuild cannot change it silently.
+# Write the tag out in full: Dependabot does not follow an ARG into FROM.
+# Keep pf-websocket.Dockerfile on the same PHP version.
+FROM php:8.5.12-fpm-alpine AS base
 
 # Pin both PECL extensions so a rebuild cannot pick up a different version.
+# Dependabot cannot update these two. The maintainer's daily check compares them
+# with the newest releases on PECL.
 # igbinary 3.2.17RC1: 3.2.16, the newest release without an RC suffix, does not
 # build on PHP 8.5.
 ARG PECL_REDIS_VERSION=6.3.0

@@ -1,7 +1,3 @@
-# PHP release the WebSocket server runs. Keep it in step with pathfinder.Dockerfile.
-# composer:2 alone would follow the newest PHP on every rebuild.
-ARG PHP_VERSION=8.5.12
-
 FROM composer:2 AS build
 COPY websocket /app
 WORKDIR /app
@@ -9,7 +5,10 @@ WORKDIR /app
 # Install exactly the versions in composer.lock.
 RUN composer install --no-dev --optimize-autoloader
 
-FROM php:${PHP_VERSION}-cli-alpine AS final
+# PHP release the WebSocket server runs. Keep it in step with pathfinder.Dockerfile.
+# composer:2 alone would follow the newest PHP on every rebuild.
+# Write the tag out in full: Dependabot does not follow an ARG into FROM.
+FROM php:8.5.12-cli-alpine AS final
 COPY --from=build /app /app
 COPY static/websocket/entrypoint.sh /entrypoint.sh
 # Upgrade the base image's packages for security fixes; pathfinder.Dockerfile does too.
