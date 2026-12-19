@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its run still in progress.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # One job, so branch protection needs only one required check: "ci".
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+
+      # actionlint checks the workflow files (it runs shellcheck on run: blocks
+      # too). The image is pinned by digest; the tag is there for readers.
+      - name: Lint workflow files
+        run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -no-color
+
+      # Checks every committed compose*.yml file. They read .env (env_file),
+      # which is never committed: .env.example stands in for it, so the check
+      # needs no secrets.
+      - name: Lint compose files
+        run: |
+          cp .env.example .env
+          for file in compose*.yml; do
+            echo "Checking $file"
+            docker compose -f "$file" config --quiet
+          done
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Build only: nothing is pushed. The cache scopes differ from the publish
+      # workflow's, so a release build never reuses a layer built here. Only
+      # pushes to master write the cache; pull requests read it. This keeps
+      # pull requests from filling the repository's cache space.
+      - name: Build pathfinder image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./pathfinder.Dockerfile
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=ci-pathfinder
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ci-pathfinder' || '' }}
+
+      - name: Build pf-websocket image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./pf-websocket.Dockerfile
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=ci-pf-websocket
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ci-pf-websocket' || '' }}
