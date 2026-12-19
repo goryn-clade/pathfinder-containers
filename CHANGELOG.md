@@ -11,6 +11,9 @@
 - **Outside containers, set `URL` in `environment.ini`.** The default no longer names the original author's site (pathfinder #318). Container deployments already set it.
 - **Existing databases lack the 8 Trailblazer stargate rows.** Import `eve_universe.sql` again, or insert the rows by hand, before you press "Build system neighbours" in `/setup` (pathfinder #270).
 - **Forks with their own Sass** need namespaces on variables, for example `colors.$gray` (pathfinder #285).
+- **Pull the new Traefik image**, and if you copied `compose.yml`, add the `--global.aliasHeadersStrategy=delete` flag (containers #148, see Security).
+- **`--build-arg PHP_VERSION` no longer does anything** (containers #152, see Images).
+- **`/setup` shows two `map` table column differences** until you update the schema there (pathfinder #325).
 
 ### Security
 
@@ -35,6 +38,10 @@
 - **Rally pokes are limited per account** (pathfinder #291, containers #133). One member could send any number of rally point pokes to the map's Slack or Discord channel. Each account may now send 5 pokes in 5 minutes, across all its characters, systems and maps. `RALLY_POKE_LIMIT` and `RALLY_POKE_PERIOD` (seconds) in `[PATHFINDER.NOTIFICATION]` of `pathfinder.ini` set the limit; `0` turns it off. The limit needs Redis as the cache. A poke over the limit sends nothing and shows a warning.
 - **PHP logs the real client IP** (containers #132). nginx passes PHP an empty `Client-IP` and sets `X-Forwarded-For` to the address it trusts after `real_ip`, so clients cannot fake the IP in map history logs.
 - **nginx rate-limits pages, SSO and setup, and caps WebSocket connections** (containers #135). A new `pages` zone allows 10 requests a second per client IP, with a burst of 20, on pages, `/sso/` callbacks and `/setup`. Static files and `/api/` are not in it; the `api` zone is unchanged. `/ws/map/update` allows 10 open connections per client IP. Over a limit, nginx answers 429.
+- **Traefik v3.6.1 → v3.7.20** (containers #148). Traefik bumped from v3.6.1 to v3.7.20, the newest v3.7 patch. v3.6 gets no more patches. This fixes critical CVEs in OpenSSL (CVE-2026-31789), gRPC (CVE-2026-33186) and Go TLS (CVE-2025-68121) in the bundled image, and avoids CVE-2026-88007 in v3.6.25. Trivy finds no fixable critical or high issues in v3.7.20. `compose.yml` also sets `--global.aliasHeadersStrategy=delete`: Traefik now drops request headers such as `X_Forwarded_For` that PHP would read as a header Traefik sets. If you copied `compose.yml`, add that flag to the `traefik` command. Then run `docker compose pull traefik && docker compose up -d traefik`.
+- **Library security updates** (pathfinder #365, websocket #6, #13). `guzzlehttp/guzzle` is now 7.19.1 and `guzzlehttp/psr7` 2.13.8 in the app. In the WebSocket server, `symfony/routing` and `symfony/http-foundation` are now 6.4.53 and `guzzlehttp/psr7` 2.13.8. This clears the advisories published against the old versions.
+- **Composer comes from the official image** (containers #153). the image build now copies Composer from the official `composer:2` image. Until now it downloaded the installer from getcomposer.org and ran it without checking it.
+- **`SECURITY.md` in both repos** (containers #149, pathfinder #343). `SECURITY.md` in pathfinder and pathfinder-containers. Report security problems in private through GitHub's "Report a vulnerability" form. Only the newest 3.x release gets security fixes; 2.x is end of support.
 
 ### Fixes
 
@@ -56,6 +63,18 @@
 - **Trailblazer stargates are back in `eve_universe.sql`** (pathfinder #270). The 8 gate rows for Ahbazon - Hykkota, Pakhshi - Irgrus, Eggheron - Kenninck and F7-ICZ - Saminer were lost when the patch SQL files were merged into the dump. Routes still worked, but "Build system neighbours" in `/setup` would drop the 4 connections. Values come from ESI.
 - **Static data import with no row ids built invalid SQL** (pathfinder #271). `importStaticData()` now skips its delete step when no imported row has an id. Only built-in seed data uses this method, so no user saw it.
 - **ESI client crash on invalid UTF-8 in an error message** (esi #8), for example cURL error text. The fallback error response now replaces the bad bytes instead of throwing.
+- **Old HTML templates after an upgrade** (containers #143). after an upgrade, browsers could keep old HTML templates from `public/templates/` for hours or days, because nginx sent them without a cache header. On v3.0.2 an old login page template made the portrait click send a GET, and the character switch failed with "request expired". nginx now sends `Cache-Control: no-cache` for templates, as for JS and CSS. Browsers that cached a template before this keep it until it expires; clearing the browser cache fixes it at once.
+- **404s for icons at the site root** (containers #146). `/favicon.ico`, `/apple-touch-icon.png`, `/apple-touch-icon-precomposed.png` and `/browserconfig.xml` at the site root returned 404. Browsers that read the page were not affected, but bots, crawlers, link-preview services, iOS and Windows ask for these files at the root directly, and each request logged a 404. nginx now serves them from `/favicon/` at the root too.
+- **Missing images and link previews** (pathfinder #327). Discord and Slack link previews had no image, because `og:image` pointed at a logo that no longer exists. It now points at the logo in the current version's image folder. Also fixed: tables with sortable headers, and two notification and system-link icon defaults, no longer request images that do not exist (404s in the logs). Removed: the unused landing page carousel and its demo map template, and two unused CSS rules that pointed at missing spinner images. Also fixed: the Windows tile config (`browserconfig.xml`) pointed at images in the wrong folder, and no page linked to it.
+- **Drifter systems by J-code** (pathfinder #341). the add-system search now finds the five drifter wormhole systems by their J-code (for example `J055520` finds Sentinel MZ). The system keeps its ESI name.
+- **Map user list error with two characters in one system** (pathfinder #328). the map user list no longer fails with an error when two characters on the same map are in the same system. Until now, `updateUserData` returned 500 and the map stopped showing who is in which system.
+- **Error on signature history restore** (pathfinder #332). restoring a signature history entry (undo in the signature module) no longer fails with an error. Until now, `PUT /api/rest/SignatureHistory` returned 500 because it read a connection field that history entries do not store. The restore also keeps each signature's connection link.
+- **Killboard polling after logout** (pathfinder #333). the killboard module kept polling `/api/Killboard/*` after the session ended, so a browser left open after a logout sent hundreds of requests that all returned 403. The module now stops polling on a 401 or 403 and leaves the logout to the normal flow. Network errors and 5xx responses still retry with backoff.
+- **WebSocket handshake without an Origin header** (websocket #5). a WebSocket handshake without an `Origin` header (scanners, non-browser clients) logged `Warning: Undefined array key 0` from Ratchet's `OriginCheck` before the 403. It now gets the 403 with no warning.
+- **Tracking error when two requests add one system** (pathfinder #337). map tracking no longer fails with an error when two requests add the same new system to a map at the same time, for example two characters jumping into the same new system. Until now the second request returned 500 from `updateUserData` (`Duplicate entry ... for key 'system___mapId__systemId'`). It now uses the system the first request saved and adds the connection as normal.
+- **Signature undo failed after a page load** (pathfinder #338). signature undo (the undo button in the signature module) failed with `newProcess is not a function` on the first signature table after a page load, so no restore request was sent. Switching to another system and back was the workaround. Undo now works at once, and the table lock is released even when the restore request fails. Deleting a selected signature uses the same fix.
+- **Table locks were shared between tables** (pathfinder #339). the table lock and loading icons of DataTables (signature tables, signature reader, stats) were shared: a lock started on one table could show on another, and one table's lock could block or skip updates on another, including after switching systems. Each table now keeps its own lock and loading state, and the process methods exist on every table from page load. This is the root-cause fix for the signature undo error on the first table after a page load.
+- **Error on saving Account settings** (pathfinder #342). saving Account settings no longer fails with an error for a character without an alliance, or without the corporation share right. Until now, `POST /api/User/saveAccount` returned 500 because the form omits the sharing checkboxes it does not draw. A missing sharing setting now means no change.
 
 ### Changes
 
@@ -65,6 +84,7 @@
 - **`composer-dev.json` is removed** (pathfinder #308). It no longer worked. The pathfinder_esi README now describes a Composer `path` repository instead (esi #9).
 - **Less console noise in the map client** (pathfinder #284). Info lines that traced normal use no longer appear in the browser console. Warnings and unusual conditions are still logged.
 - **`SLOW_REQUEST` removed** from the static `pathfinder.ini` (containers #139). The app dropped the slow request log, so the key did nothing.
+- **New maps allow unknown systems and granular K162** (pathfinder #325). new maps now start with "allow unknown systems" and "granular K162" turned on, as "allow groups" already was. Existing maps keep their settings, and map owners can turn each option off in map settings. Admins: `/setup` shows two `map` table column differences until you update the schema there.
 
 ### PHP 8.5 and dependencies
 
@@ -80,6 +100,7 @@
 - **`pf-websocket` upgrades its Alpine packages** (containers #136). It kept the packages of its `php:*-cli-alpine` base, including `brotli-libs` 1.2.0-r1 (CVE-2026-111497); it now ships 1.2.1-r0. The WebSocket server could not reach the bug, but scanners flagged the image.
 - **Tag builds rebuild the final stage without cache** (containers #140). Published images could carry old Alpine packages because the build cache reused the `apk upgrade` layer.
 - **`pf-socket` runs as `nobody` (UID 65534), not root** (containers #131). A new entrypoint, `static/websocket/entrypoint.sh`, starts as root, gives `./logs` to `nobody`, then starts the server with `su-exec`. Ports 8020 and 5555 are unchanged.
+- **PHP version is on the `FROM` lines** (containers #152). the PHP version is now written on the `FROM` lines of `pathfinder.Dockerfile` and `pf-websocket.Dockerfile`, so Dependabot can see it. `--build-arg PHP_VERSION=...` no longer does anything: edit both `FROM` lines to try another PHP release. Dependabot now also watches the images in the compose files. It offers PHP patch releases only, and no MariaDB or Valkey major upgrades.
 
 ### arm64 images
 
@@ -110,6 +131,11 @@
 - **PHPStan, PHPCS and Rector work again, for PHP 8.5** (pathfinder #259). Their configs used to sit here and were deleted in May, which broke pathfinder's `composer phpstan|phpcs|rector` scripts. They now live in the pathfinder repo, with the F3 stubs, so the unused `stubs/` folder is removed here. PHPStan level 8 with `phpVersion: 80500` and deprecation rules, PHPCompatibility 10 with `testVersion` 8.5-, Rector's PHP 8.5 set (dry run). Tools: PHPStan 2.3, Rector 2.7, PHP_CodeSniffer 4, PHPCompatibility 10.0.0-alpha2 (9.3 had no checks past PHP 7.4). Production packages are unchanged. `composer phpstan` passes again after #260 (pathfinder #278).
 - pathfinder_esi (#6): `phpVersion: 80500`, deprecation rules, PHPStan 2.3, Rector 2.7, new baseline.
 - WebSocket server (websocket #3): its own PHPStan 2.3 (level 8, `phpVersion: 80500`, deprecation rules) and Rector 2.7 setup. Dev dependencies only.
+
+### For contributors
+
+- **CI on pull requests and `master`** (containers #150, pathfinder #348, websocket #7, pathfinder_esi #10). pathfinder, pathfinder_websocket and pathfinder_esi check Composer files, PHP syntax, PHPStan against the baseline and `composer audit`. pathfinder also runs jshint. pathfinder-containers lints the workflows and compose files and builds both images.
+- **Dependabot** (pathfinder #350, websocket #8, pathfinder_esi #12). pathfinder now gets grouped weekly updates and watches GitHub Actions. pathfinder_websocket and pathfinder_esi are now checked weekly too.
 
 ## v3.0.1
 
