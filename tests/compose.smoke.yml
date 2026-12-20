@@ -1,0 +1,33 @@
+# Changes compose.dev.yml for tests/smoke.sh. Do not use it on its own.
+# The smoke stack must not touch a dev stack on the same machine: it has its own
+# project name (set by the script), no fixed container name, its own port, its
+# own env file, and no bind mounts that the containers write to.
+services:
+  pf-db:
+    restart: "no"
+    volumes: !override
+      - db_data:/var/lib/mysql
+
+  pf-redis:
+    restart: "no"
+    volumes: !override
+      - redis_data:/data
+      - ./config/redis/redis.conf:/etc/redis/redis.conf:ro
+
+  pf-socket:
+    image: ${SMOKE_WS_IMAGE:-pf-smoke-websocket}
+    restart: "no"
+    env_file: !override
+      - ${SMOKE_ENV_FILE:?run tests/smoke.sh}
+    volumes: !override []
+
+  pf:
+    image: ${SMOKE_PF_IMAGE:-pf-smoke-pathfinder}
+    container_name: !reset null
+    restart: "no"
+    env_file: !override
+      - ${SMOKE_ENV_FILE:?run tests/smoke.sh}
+    ports: !override
+      - "127.0.0.1:${SMOKE_PORT:-8089}:80"
+    volumes: !override
+      - ./config/pathfinder/plugin.ini:/var/www/html/pathfinder/app/plugin.ini
