@@ -46,7 +46,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      # Build only: nothing is pushed. The cache scopes differ from the publish
+      # Nothing is pushed: the images are loaded for the smoke test below. The cache scopes differ from the publish
       # workflow's, so a release build never reuses a layer built here. Only
       # pushes to master write the cache; pull requests read it. This keeps
       # pull requests from filling the repository's cache space.
@@ -57,6 +57,8 @@ jobs:
           file: ./pathfinder.Dockerfile
           platforms: linux/amd64
           push: false
+          load: true
+          tags: pf-smoke-pathfinder
           cache-from: type=gha,scope=ci-pathfinder
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ci-pathfinder' || '' }}
 
@@ -67,5 +69,12 @@ jobs:
           file: ./pf-websocket.Dockerfile
           platforms: linux/amd64
           push: false
+          load: true
+          tags: pf-smoke-websocket
           cache-from: type=gha,scope=ci-pf-websocket
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ci-pf-websocket' || '' }}
+
+      # Starts the stack from the two images above and checks it over HTTP.
+      # Run tests/smoke.sh with no settings to do the same on your own machine.
+      - name: Smoke test
+        run: SMOKE_NO_BUILD=1 tests/smoke.sh
