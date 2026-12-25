@@ -88,10 +88,10 @@
 
 ### PHP 8.5 and dependencies
 
-- **pathfinder_esi `v3.0.2-beta.2`** (pathfinder #279, #324; pinned exactly, moves to the final esi tag at release). Guzzle's deprecated `Utils::jsonDecode()` and `jsonEncode()` are replaced by `json_decode()` and `json_encode()` (esi #7), and the UTF-8 fix above (esi #8).
+- **pathfinder_esi `v3.0.2`** (pathfinder #279, #324, #395; pinned exactly). Guzzle's deprecated `Utils::jsonDecode()` and `jsonEncode()` are replaced by `json_decode()` and `json_encode()` (esi #7), and the UTF-8 fix above (esi #8).
 - **monolog/monolog 2 → 3** (pathfinder #317). Log output (files, WebSocket, Slack and Discord webhooks) is unchanged.
 - **ReactPHP deprecations.** The app's socket client uses `Loop::get()` instead of `EventLoop\Factory` (pathfinder #262). The WebSocket server does the same, uses `Socket\SocketServer`, and stops using `SplObjectStorage` methods and null array keys that PHP 8.5 deprecates (websocket #4).
-- **league/html-to-markdown 5.0.2 → 5.2.3** (pathfinder #299). Includes two fixes for slow conversion of crafted HTML (GHSA-4xjf-2r66-5r28, GHSA-h3wg-gqjr-jjmw). Pathfinder uses it for rally point webhook messages.
+- **league/html-to-markdown 5.0.2 → 5.2.7** (pathfinder #299, #394). Includes fixes for slow conversion of crafted HTML (GHSA-4xjf-2r66-5r28, GHSA-h3wg-gqjr-jjmw) and for six advisories published on 22 Dec 2026, such as unescaped HTML in converted output (GHSA-rp97-j6m3-6p48) and memory use from nested headings (GHSA-92qr-wh4p-255f). Pathfinder uses it for rally point webhook messages.
 - **xfra35/f3-cron 1.2.1 → 1.3.0** (pathfinder #300). Fixes an uncaught exception in cron expression parsing on PHP 8.3.
 
 ### Images
