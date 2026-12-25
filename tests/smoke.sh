@@ -260,6 +260,15 @@ for path in /Api/User/getEveServerStatus /API/User/getEveServerStatus /api/Nope/
 done
 expect 403 /api/Killboard/r2z2/1 -H 'X-Requested-With: XMLHttpRequest'
 
+echo '== /sso/ answers only the SSO actions'
+for action in saveAccount deleteAccount openIngameWindow getCookieCharacter revokeRefreshToken \
+    unload logout LOGOUT login beforeroute; do
+    expect 404 "/sso/$action"
+done
+for action in requestAuthorization requestAdminAuthorization callbackAuthorization; do
+    expect 302 "/sso/$action"
+done
+
 echo '== setup needs a password'
 for path in /setup /SETUP /Setup /setup/ /setup%2F /SeTuP/; do
     expect 401 "$path"
