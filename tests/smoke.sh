@@ -255,7 +255,7 @@ for path in /phpstan.neon /phpstan-baseline.neon /PHPSTAN.NEON /x.ini /x.log /.e
     expect 403 "$path"
 done
 expect 302 /map
-for path in /Api/User/getEveServerStatus /API/User/getEveServerStatus /api/Nope/get; do
+for path in /Api/User/getEveServerStatus /API/User/getEveServerStatus /api/Nope/get /api/Rest/System /api/REST/System; do
     expect 404 "$path" -H 'X-Requested-With: XMLHttpRequest'
 done
 expect 403 /api/Killboard/r2z2/1 -H 'X-Requested-With: XMLHttpRequest'
