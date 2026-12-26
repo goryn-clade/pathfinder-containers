@@ -1,0 +1,302 @@
+# Monthly rebuild of the newest release.
+#
+# A release image keeps the Alpine packages and PHP build from release day.
+# This workflow rebuilds the newest final tag (never master, never a beta), scans
+# the old and new images with Trivy, and moves only the floating tags
+# (:latest, :3, :3.0) to the new image. The exact tag (for example :3.0.2) is
+# never overwritten.
+#
+# A rebuild cannot fix a finding in a pinned version (PHP patch, PECL, Composer
+# packages). The summary lists every finding left in the new image as
+# "needs a release".
+#
+# GitHub turns off scheduled workflows after 60 days with no repository
+# activity. Dependabot's weekly pull requests normally prevent this. If the
+# schedule stops, run this workflow by hand once to turn it back on.
+
+name: Rebuild newest release
+
+on:
+  schedule:
+    - cron: '17 4 1 * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and scan, but do not move any tag
+        type: boolean
+        default: false
+
+env:
+  REGISTRY: ghcr.io
+  # Same Trivy version as the daily-check collector.
+  TRIVY: aquasec/trivy:0.75.0
+
+# Never run two rebuilds at once. A queued run waits for the running one.
+concurrency:
+  group: rebuild-images
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Finds the newest final tag and the floating tags that move to it.
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      floating: ${{ steps.pick.outputs.floating }}
+    steps:
+      - name: Pick the newest final tag
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' \
+            | sed 's|^refs/tags/||' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -n 1)
+          if [ -z "$tag" ]; then
+            echo "No final tag found" >&2
+            exit 1
+          fi
+          version=${tag#v}
+          {
+            echo "tag=$tag"
+            echo "floating<<EOF"
+            echo "latest"
+            echo "${version%%.*}"
+            echo "${version%.*}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Rebuilding $tag" >> "$GITHUB_STEP_SUMMARY"
+
+  # Each image is built once per platform on a native runner and pushed by
+  # digest only. The same job scans the image now on :latest and the new one.
+  build:
+    runs-on: ${{ matrix.runner }}
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix:
+        image_name: [pathfinder, pf-websocket]
+        arch: [amd64, arm64]
+        include:
+          - image_name: pathfinder
+            dockerfile: ./pathfinder.Dockerfile
+          - image_name: pf-websocket
+            dockerfile: ./pf-websocket.Dockerfile
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image_name }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.select.outputs.tag }}
+          submodules: 'recursive'
+
+      - name: Read the release commit
+        id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: type=raw,value=${{ needs.select.outputs.tag }}
+          # The run is on master, but the image is built from the tag.
+          labels: |
+            org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.select.outputs.tag }}
+
+      # Scans the image that :latest names now, for this platform.
+      - name: Scan the current image
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/scan"
+          if docker buildx imagetools inspect "$IMAGE:latest" > /dev/null 2>&1; then
+            docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD "$TRIVY" image --quiet \
+              --platform "linux/${{ matrix.arch }}" --severity HIGH,CRITICAL --ignore-unfixed \
+              --format json "$IMAGE:latest" > "$RUNNER_TEMP/scan/old-full.json"
+          else
+            echo "No :latest image yet, nothing to compare with"
+            echo '{}' > "$RUNNER_TEMP/scan/old-full.json"
+          fi
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.image_name }}-${{ matrix.arch }}
+          # The final stage skips the cache, so its apk upgrade always runs.
+          # Earlier stages stay cached.
+          no-cache-filters: final
+
+      - name: Scan the new image
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD "$TRIVY" image --quiet \
+            --platform "linux/${{ matrix.arch }}" --severity HIGH,CRITICAL --ignore-unfixed \
+            --format json "$IMAGE@$DIGEST" > "$RUNNER_TEMP/scan/new-full.json"
+
+      # Keeps only what the summary needs: one object per finding.
+      - name: Reduce the scan results
+        run: |
+          for name in old new; do
+            jq '[.Results[]? | .Class as $class | .Target as $target | .Vulnerabilities[]?
+                 | {id: .VulnerabilityID, pkg: .PkgName, severity: .Severity,
+                    installed: .InstalledVersion, fixed: .FixedVersion, class: $class, target: $target}]' \
+              "$RUNNER_TEMP/scan/$name-full.json" > "$RUNNER_TEMP/scan/$name.json"
+          done
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest and scan results
+        uses: actions/upload-artifact@v7
+        with:
+          name: rebuild-${{ matrix.image_name }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/digests/*
+            ${{ runner.temp }}/scan/old.json
+            ${{ runner.temp }}/scan/new.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # Joins the per-platform digests of each image into one multi-arch image,
+  # moves the floating tags to it and writes the summary.
+  publish:
+    runs-on: ubuntu-24.04
+    needs: [select, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        image_name: [pathfinder, pf-websocket]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image_name }}
+    steps:
+      - name: Download digests and scan results
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/rebuild
+          pattern: rebuild-${{ matrix.image_name }}-*
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Note the digest now on :latest
+        id: old
+        run: |
+          if digest=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{.Manifest.Digest}}' 2> /dev/null); then
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          else
+            echo "digest=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Only the floating tags move. The exact tag keeps naming the image
+      # that was published with the release.
+      - name: Create manifest list and move the floating tags
+        id: push
+        env:
+          FLOATING: ${{ needs.select.outputs.floating }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          refs=()
+          for file in "$RUNNER_TEMP"/rebuild/*/digests/*; do
+            refs+=("$IMAGE@sha256:$(basename "$file")")
+          done
+          args=()
+          for tag in $FLOATING; do args+=(-t "$IMAGE:$tag"); done
+          if [ "$DRY_RUN" = "true" ]; then
+            docker buildx imagetools create --dry-run "${args[@]}" "${refs[@]}"
+          else
+            docker buildx imagetools create "${args[@]}" "${refs[@]}"
+            digest=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{.Manifest.Digest}}')
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write the summary
+        env:
+          TAG: ${{ needs.select.outputs.tag }}
+          FLOATING: ${{ needs.select.outputs.floating }}
+          OLD_DIGEST: ${{ steps.old.outputs.digest }}
+          NEW_DIGEST: ${{ steps.push.outputs.digest }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          {
+            echo "## ${{ matrix.image_name }} from $TAG"
+            echo
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run: no tag moved."
+            else
+              echo "Moved: ${FLOATING//$'\n'/, }"
+            fi
+            echo
+            echo "- Old digest: \`$OLD_DIGEST\`"
+            echo "- New digest: \`${NEW_DIGEST:-not published}\`"
+            echo
+            echo "Fixable high and critical findings, before and after the rebuild:"
+            echo
+            echo "| Platform | Before | After |"
+            echo "|---|---|---|"
+            for dir in "$RUNNER_TEMP"/rebuild/rebuild-*; do
+              arch=${dir##*-}
+              echo "| $arch | $(jq length "$dir/scan/old.json") | $(jq length "$dir/scan/new.json") |"
+            done
+            echo
+            for dir in "$RUNNER_TEMP"/rebuild/rebuild-*; do
+              arch=${dir##*-}
+              echo "### $arch"
+              echo
+              echo "Fixed by the rebuild:"
+              jq -r --slurpfile new "$dir/scan/new.json" \
+                '.[] | select(. as $f | $new[0] | any(.id == $f.id and .pkg == $f.pkg) | not)
+                 | "- \(.id) \(.pkg) \(.installed) -> \(.fixed)"' "$dir/scan/old.json"
+              echo
+              echo "Needs a release (still in the new image, so a rebuild does not fix it):"
+              jq -r '.[] | "- \(.id) \(.severity) \(.pkg) \(.installed) -> \(.fixed) (\(.class), \(.target))"' "$dir/scan/new.json"
+              echo
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
