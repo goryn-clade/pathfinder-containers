@@ -2,10 +2,11 @@
 # stages both start from it, so composer runs on the same PHP that serves requests.
 # igbinary: F3 serializes its cache with it when it is loaded. The Alpine images had
 # it (pulled in by php83-pecl-redis), so existing Redis caches need it to be read.
-# The FROM line pins the PHP patch version, so a rebuild cannot change it silently.
+# The FROM line floats on the PHP 8.5 line, so a rebuild picks up the newest 8.5.x patch.
+# A new minor (8.6) needs a deliberate bump here.
 # Write the tag out in full: Dependabot does not follow an ARG into FROM.
 # Keep pf-websocket.Dockerfile on the same PHP version.
-FROM php:8.5.12-fpm-alpine AS base
+FROM php:8.5-fpm-alpine AS base
 
 # Pin both PECL extensions so a rebuild cannot pick up a different version.
 # Dependabot cannot update these two. The maintainer's daily check compares them
