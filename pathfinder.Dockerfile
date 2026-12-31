@@ -5,7 +5,7 @@
 # The FROM line pins the PHP patch version, so a rebuild cannot change it silently.
 # Write the tag out in full: Dependabot does not follow an ARG into FROM.
 # Keep pf-websocket.Dockerfile on the same PHP version.
-FROM php:8.5.12-fpm-alpine AS base
+FROM php:8.5.14-fpm-alpine AS base
 
 # Pin both PECL extensions so a rebuild cannot pick up a different version.
 # Dependabot cannot update these two. The maintainer's daily check compares them
